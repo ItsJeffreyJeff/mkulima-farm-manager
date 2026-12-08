@@ -150,7 +150,7 @@ export default function Reports({ data, initialTab }: { data: Record<string, Rec
               <Table heads={['For', 'Type', 'Due', 'Status']} rows={dues.map(x => [x.label, x.type, dt(x.due), x.days < 0 ? Math.abs(x.days) + ' days overdue' : x.days === 0 ? 'Today' : 'In ' + x.days + ' days'])} empty="No vaccinations or dewormings are due soon." />
             </Panel>
             <Panel title="Health work done" sub={from || to ? 'In the selected period' : 'All time'}>
-              <Table heads={['Type', 'Records']} rows={Object.entries(R(d.health || []).reduce((m: Record<string, number>, h) => { m[h.type || 'Other'] = (m[h.type || 'Other'] || 0) + 1; return m; }, {}))} empty="No health records in this period." />
+              <Table heads={['Type', 'Records']} rows={Object.entries(R((d.health || []).filter(h => h.status !== 'Scheduled' && h.status !== 'Skipped')).reduce((m: Record<string, number>, h) => { m[h.type || 'Other'] = (m[h.type || 'Other'] || 0) + 1; return m; }, {}))} empty="No health records in this period." />
             </Panel>
             <Panel title="Breeding events" sub={from || to ? 'In the selected period' : 'All time'}>
               <Table heads={['Date', 'Animal', 'Event', 'Outcome']} rows={R(d.events || []).slice(-10).reverse().map(e => [dt(e.date), (animals.find(a => a.id === e.animalId) || {}).tag || '—', e.type || '—', e.outcome || '—'])} empty="No events recorded." />

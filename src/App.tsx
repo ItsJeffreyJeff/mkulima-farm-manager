@@ -3,6 +3,7 @@ import { api, auth } from './lib/backend';
 import Marketplace from './Marketplace';
 import Community from './Community';
 import Crops from './Crops';
+import HealthSchedule from './HealthSchedule';
 import { IOS_TIP, promptInstall, useInstall } from './pwa';
 import { MiniChart, GroupedBars } from './charts';
 import ReportsHub from './Reports';
@@ -287,7 +288,7 @@ export default function App() {
     }
   }
   function bulkHealth(type: string, ids: string[]) {
-    setForm({ date: new Date().toISOString().slice(0, 10), animalId: 'GROUP', animalIds: ids, animalCount: ids.length, type, emailReminders: true });
+    setForm({ date: new Date().toISOString().slice(0, 10), animalId: 'GROUP', animalIds: ids, animalCount: ids.length, type, status: 'Done', emailReminders: true });
     setModal('health');
   }
   async function bulkUpdate(ids: string[], patch: Record<string, any>) {
@@ -335,6 +336,7 @@ export default function App() {
   const damOptions = animals.filter(x => x.id !== animal.id && x.species === animal.species && FEMALE_TYPES.includes(x.sex));
   const install = useInstall();
   const notices = buildNotices({ animals, health, poultry, weights, finance, crops });
+  const dueList = dueItems(health, animals);
   const alertCount = notices.filter(n => n.level !== 'info').length;
   const day10 = (x: any) => String(x.date || '').slice(0, 10);
   const financeShown = financeSorted.filter(x =>
@@ -693,6 +695,7 @@ export default function App() {
               }}
               remove={remove}
               health={health}
+              dues={dueList}
               everyone={animals}
               onBulkHealth={bulkHealth}
               onBulkUpdate={bulkUpdate}
@@ -782,6 +785,7 @@ export default function App() {
               edit={a => { setAnimal(a); setModal('animal'); }}
               remove={remove}
               health={health}
+              dues={dueList}
               everyone={animals}
               onBulkHealth={bulkHealth}
               onBulkUpdate={bulkUpdate}
@@ -813,34 +817,12 @@ export default function App() {
             />
           )}
           {page === 'Health' && (
-            <Table
-              title="Health & vaccination"
-              button="Add health record"
-              onEdit={(i: number) => { setForm(health[i]); setModal('health'); }}
-              onDelete={(i: number) => del('/api/health/', health[i].id)}
-              click={() => {
-                setForm({
-                  date: new Date().toISOString().slice(0, 10),
-                  type: 'Vaccination',
-                });
-                setModal('health');
-              }}
-              heads={[
-                'Date',
-                'Animal',
-                'Type',
-                'Vaccine / treatment',
-                'Next due',
-                'Provider',
-              ]}
-              rows={health.map(x => [
-                dateText(x.date),
-                x.animalId === 'GROUP' ? (x.animalCount || (x.animalIds || []).length) + ' selected: ' + (x.animalIds || []).slice(0, 4).map((id: string) => animals.find(y => y.id === id)?.tag || '?').join(', ') + ((x.animalIds || []).length > 4 ? '…' : '') : x.animalId === 'ALL' ? 'All animals' + (x.animalCount ? ' (' + x.animalCount + ')' : '') : animals.find(a => a.id === x.animalId)?.tag || '—',
-                x.type,
-                x.vaccine || '—',
-                dateText(x.nextDue),
-                x.provider || '—',
-              ])}
+            <HealthSchedule
+              health={health}
+              animals={animals}
+              onChange={load}
+              onAddRecord={() => { setForm({ date: new Date().toISOString().slice(0, 10), type: 'Treatment', status: 'Done' }); setModal('health'); }}
+              onEditRecord={(r: any) => { setForm(r); setModal('health'); }}
             />
           )}
           {page === 'Events' && (
@@ -1616,11 +1598,12 @@ function Animals(p: any) {
     if (x.lastKiddingDate && !isPreg(x)) return 'about ' + dateText(addDays(x.lastKiddingDate, 45));
     return '';
   };
+  // earliest open vaccination (scheduled, or the follow-up date on the last one) that covers this animal
   const nextVacc = (x: Animal) => {
-    const ds = (p.health || [])
-      .filter((h: any) => String(h.type).toLowerCase() === 'vaccination' && h.nextDue && (h.animalId === x.id || h.animalId === 'ALL' || (h.animalIds || []).includes(x.id)))
-      .map((h: any) => String(h.nextDue).slice(0, 10)).sort();
-    return ds.length ? (ds.find((d: string) => d >= today) || ds[ds.length - 1]) : '';
+    const ds = (p.dues || [])
+      .filter((d: any) => /vaccin/i.test(d.type) && (d.animalIds === 'ALL' || (d.animalIds || []).includes(x.id)))
+      .map((d: any) => d.due).sort();
+    return ds[0] || '';
   };
   const health = (x: Animal): [string, string] => {
     if (x.status !== 'Active') return [x.status, 'bg-stone-100 text-stone-600'];

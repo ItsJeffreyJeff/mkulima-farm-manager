@@ -40,27 +40,52 @@ export function enterpriseSummary(fin: Rec[], from?: string, to?: string) {
   return Object.entries(m).map(([enterprise, v]) => ({ enterprise, income: v.income, expense: v.expense, net: v.income - v.expense })).sort((a, b) => b.net - a.net);
 }
 
-// Latest follow-up date per animal (or group) and treatment type, so old reminders that were
-// superseded by a newer record do not keep showing up.
-export function dueItems(health: Rec[], animals: Rec[], today = todayISO()): DueItem[] {
+// ---------- Deworming and vaccination schedule ----------
+// A health record is either DONE (status missing or "Done": older records are treated as done) or
+// SCHEDULED (planned for a date, waiting for the farmer to mark it done) or SKIPPED.
+// Open jobs on the to-do list are:
+//  - every SCHEDULED record that has not been done yet, and
+//  - the follow-up date ("next due") on the latest DONE record, unless a scheduled record already covers it.
+// Finished jobs are never removed, so the full history stays.
+export type OpenItem = DueItem & { id: string; source: 'scheduled' | 'implied'; rec: Rec; animalIds: string[] | 'ALL' };
+const whoKey = (h: Rec) => (h.animalId === 'GROUP' ? 'GROUP:' + [...(h.animalIds || [])].sort().join(',') : String(h.animalId || ''));
+const jobKey = (h: Rec) => whoKey(h) + '|' + String(h.type || '').toLowerCase();
+export const isScheduled = (h: Rec) => h.status === 'Scheduled';
+export const isDone = (h: Rec) => h.status !== 'Scheduled' && h.status !== 'Skipped';
+
+export function addMonths(iso: string, n: number): string {
+  const d = new Date(iso + 'T00:00:00Z');
+  const day0 = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day0, last));
+  return d.toISOString().slice(0, 10);
+}
+
+export function openItems(health: Rec[], animals: Rec[], today = todayISO()): OpenItem[] {
+  const done = health.filter(isDone);
+  const sched = health.filter(h => isScheduled(h) && h.date);
+  const labelOf = (h: Rec) => h.animalId === 'ALL' ? 'All animals'
+    : h.animalId === 'GROUP' ? (h.animalCount || (h.animalIds || []).length) + ' selected animals'
+    : animals.find(a => a.id === h.animalId)?.tag || 'Unknown animal';
+  const make = (h: Rec, source: 'scheduled' | 'implied', due: string): OpenItem => ({
+    key: source + ':' + h.id, id: h.id, source, rec: h, type: h.type || 'Health', due, days: daysBetween(today, due), label: labelOf(h),
+    animalIds: h.animalId === 'ALL' ? 'ALL' : h.animalId === 'GROUP' ? (h.animalIds || []) : [h.animalId],
+  });
+  const out: OpenItem[] = [];
+  const openScheduledKeys = new Set<string>();
+  sched.forEach(s => {
+    const satisfied = done.some(d => jobKey(d) === jobKey(s) && day(d.date) >= day(s.date));
+    if (!satisfied) { out.push(make(s, 'scheduled', day(s.date))); openScheduledKeys.add(jobKey(s)); }
+  });
   const latest = new Map<string, Rec>();
-  health.forEach(h => {
-    const who = h.animalId === 'GROUP' ? 'GROUP:' + [...(h.animalIds || [])].sort().join(',') : String(h.animalId || '');
-    const key = who + '|' + String(h.type || '').toLowerCase();
-    const cur = latest.get(key);
-    if (!cur || day(h.date) >= day(cur.date)) latest.set(key, h);
-  });
-  const out: DueItem[] = [];
-  latest.forEach((h, key) => {
-    if (!h.nextDue) return;
-    const due = day(h.nextDue);
-    const label = h.animalId === 'ALL' ? 'All animals'
-      : h.animalId === 'GROUP' ? (h.animalCount || (h.animalIds || []).length) + ' selected animals'
-      : animals.find(a => a.id === h.animalId)?.tag || 'Unknown animal';
-    out.push({ key, type: h.type || 'Health', due, days: daysBetween(today, due), label });
-  });
+  done.forEach(h => { const k = jobKey(h); const cur = latest.get(k); if (!cur || day(h.date) >= day(cur.date)) latest.set(k, h); });
+  latest.forEach((h, k) => { if (h.nextDue && !openScheduledKeys.has(k)) out.push(make(h, 'implied', day(h.nextDue))); });
   return out.sort((a, b) => a.due.localeCompare(b.due));
 }
+// Same list in the shape the dashboard, bell and reports already use
+export const dueItems = (health: Rec[], animals: Rec[], today = todayISO()): OpenItem[] => openItems(health, animals, today);
 
 export function expectedBirths(animals: Rec[], today = todayISO(), withinDays = 30) {
   return animals
